@@ -3,12 +3,15 @@ package com.lumina.pdfai.ui.reader
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.LruCache
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lumina.pdfai.data.Bookmark
 import com.lumina.pdfai.data.PageFilter
 import com.lumina.pdfai.data.PaperTone
 import com.lumina.pdfai.data.ReaderSettings
+import com.lumina.pdfai.data.ReadingLayout
+import com.lumina.pdfai.data.Stroke
 import com.lumina.pdfai.di.Services
 import com.lumina.pdfai.pdf.OutlineNode
 import com.lumina.pdfai.pdf.PdfRenderEngine
@@ -41,19 +44,23 @@ data class ReaderUiState(
     val hasText: Boolean = true,
     val metadataAuthor: String = "",
     val showChrome: Boolean = true,
-    val message: String? = null
+    val message: String? = null,
+    val strokes: List<Stroke> = emptyList(),
+    val drawMode: Boolean = false,
+    val penColor: Int = 0xFFFFD60A.toInt(),
+    val highlighter: Boolean = true,
+    val autoScroll: Boolean = false
 )
 
 /**
  * State holder for the PDF reading screen.
  *
- * Bitmaps are kept in a tiny LRU (5 entries): at typical phone resolution a
- * page is 3–6 MB, so keeping more than a handful would invite an OOM on
- * mid-range devices. Everything else (text, outline) comes from [Services].
+ * Bitmaps live in a size-bounded cache and are left to the garbage collector:
+ * recycling an evicted bitmap that is still on screen crashes the app.
  */
 class ReaderViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val engine: PdfRenderEngine = Services.renderEngine()
+    private val engine = PdfRenderEngine(application)
     private val documents = Services.documents
     private val bookmarks = Services.bookmarks
     private val library = Services.library
@@ -62,15 +69,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val _state = MutableStateFlow(ReaderUiState(settings = settingsRepo.readerSettings()))
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
 
-    private val cache = object : LinkedHashMap<String, Bitmap>(6, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean {
-            if (size > MAX_CACHED_PAGES) {
-                eldest?.value?.let { if (!it.isRecycled) it.recycle() }
-                return true
-            }
-            return false
-        }
+    private val cache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 6).coerceAtMost(96L * 1024 * 1024).toInt()
+    ) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
+
+    private val annotations = Services.annotations
 
     private var searchJob: Job? = null
     private var openedAt = 0L
@@ -86,7 +91,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun open(uri: String) {
-        if (_state.value.uri == uri && _state.value.pageCount > 0) return
+        if (_state.value.uri == uri && _state.value.pageCount > 0) {
+            // Coming back from listening: continue where the voice got to.
+            openedAt = System.currentTimeMillis()
+            library.find(uri)?.let {
+                _state.value = _state.value.copy(currentPage = it.lastPage.coerceIn(0, _state.value.pageCount - 1))
+            }
+            return
+        }
         openedAt = System.currentTimeMillis()
         _state.value = _state.value.copy(uri = uri, loading = true, error = null)
 
@@ -112,6 +124,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             )
 
             // Secondary work: outline, bookmarks, metadata, text availability.
+            launch { _state.value = _state.value.copy(strokes = annotations.load(uri)) }
             launch { loadOutline(uri) }
             launch { loadBookmarks(uri) }
             launch {
@@ -177,7 +190,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         settingsRepo.saveReaderSettings(settings)
         val filterChanged = settings.filter != _state.value.settings.filter
         _state.value = _state.value.copy(settings = settings)
-        if (filterChanged) clearCache()
+        if (filterChanged) cache.evictAll()
     }
 
     fun setFilter(filter: PageFilter) =
@@ -191,7 +204,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (page < 0) return null
         val bucket = (widthPx / 120).coerceAtLeast(1) // quantise so scrolling reuses bitmaps
         val key = "$page@$bucket@${_state.value.settings.filter.ordinal}"
-        synchronized(cache) { cache[key] }?.takeIf { !it.isRecycled }?.let { return it }
+        cache.get(key)?.let { return it }
 
         val bitmap = withContext(Dispatchers.Default) {
             runCatching {
@@ -203,10 +216,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             }.getOrNull()
         } ?: return null
 
-        synchronized(cache) {
-            cache[key]?.let { previous -> if (previous !== bitmap && !previous.isRecycled) previous.recycle() }
-            cache[key] = bitmap
-        }
+        cache.put(key, bitmap)
         return bitmap
     }
 
@@ -309,30 +319,60 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val count = _state.value.pageCount
         val seconds = if (openedAt == 0L) 0L else ((System.currentTimeMillis() - openedAt) / 1000).coerceAtLeast(0)
         openedAt = System.currentTimeMillis()
-        viewModelScope.launch {
+        // App scope: the write must finish even when the screen is closing.
+        Services.appScope.launch {
             library.updateProgress(uri, page, count, seconds = seconds)
         }
     }
 
-    private fun clearCache() {
-        synchronized(cache) {
-            cache.values.forEach { if (!it.isRecycled) it.recycle() }
-            cache.clear()
-        }
+    // ---- Annotations ---------------------------------------------------------
+
+    fun setDrawMode(enabled: Boolean) {
+        _state.value = _state.value.copy(drawMode = enabled, autoScroll = false, showChrome = true)
+    }
+
+    fun setPen(color: Int, highlighter: Boolean) {
+        _state.value = _state.value.copy(penColor = color, highlighter = highlighter)
+    }
+
+    fun addStroke(stroke: Stroke) = saveStrokes(_state.value.strokes + stroke)
+
+    fun undoStroke() {
+        val strokes = _state.value.strokes
+        val last = strokes.indexOfLast { it.page == _state.value.currentPage }
+        if (last >= 0) saveStrokes(strokes.filterIndexed { index, _ -> index != last })
+    }
+
+    fun clearPageStrokes() {
+        saveStrokes(_state.value.strokes.filterNot { it.page == _state.value.currentPage })
+    }
+
+    private fun saveStrokes(strokes: List<Stroke>) {
+        _state.value = _state.value.copy(strokes = strokes)
+        val uri = _state.value.uri
+        Services.appScope.launch { annotations.save(uri, strokes) }
+    }
+
+    fun setAutoScroll(enabled: Boolean) {
+        _state.value = _state.value.copy(
+            autoScroll = enabled,
+            showChrome = !enabled,
+            drawMode = false,
+            settings = if (enabled) _state.value.settings.copy(layout = ReadingLayout.CONTINUOUS)
+            else _state.value.settings
+        )
     }
 
     fun close() {
         persistProgress()
-        clearCache()
+        cache.evictAll()
     }
 
     override fun onCleared() {
         super.onCleared()
         persistProgress()
-        clearCache()
+        cache.evictAll()
+        Services.appScope.launch { engine.close() }
     }
 
-    companion object {
-        private const val MAX_CACHED_PAGES = 5
-    }
 }

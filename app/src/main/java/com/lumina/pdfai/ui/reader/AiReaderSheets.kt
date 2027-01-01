@@ -46,6 +46,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.pdfai.ai.VoiceOption
+import com.lumina.pdfai.data.SettingsRepository
+import com.lumina.pdfai.di.Services
+import com.lumina.pdfai.ui.components.VoiceEnginePicker
 import com.lumina.pdfai.ui.theme.Ember500
 import com.lumina.pdfai.ui.theme.Mint400
 import com.lumina.pdfai.util.Format
@@ -64,11 +67,20 @@ internal fun VoiceSheet(
     languageLabel: String,
     onSelect: (VoiceOption) -> Unit,
     onOpenTtsSettings: () -> Unit,
+    onVoiceSettingsChanged: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var engine by remember { mutableStateOf(Services.settings.voiceEngine) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.padding(horizontal = 20.dp)) {
+            VoiceEnginePicker(
+                engine = engine,
+                onEngine = { engine = it },
+                onChanged = onVoiceSettingsChanged
+            )
+            Spacer(Modifier.height(12.dp))
+            if (engine == SettingsRepository.VOICE_DEVICE) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.Filled.RecordVoiceOver,
@@ -104,7 +116,7 @@ internal fun VoiceSheet(
                 LazyColumn(
                     Modifier
                         .fillMaxWidth()
-                        .height(400.dp),
+                        .height(300.dp),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
                     items(voices, key = { it.id }) { voice ->
@@ -156,6 +168,7 @@ internal fun VoiceSheet(
                     Spacer(Modifier.width(6.dp))
                     Text("Kelola mesin suara di pengaturan Android")
                 }
+            }
             }
             Spacer(Modifier.height(16.dp))
         }

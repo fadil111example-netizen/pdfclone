@@ -133,8 +133,8 @@ fun AboutScreen(onBack: () -> Unit) {
                             icon = Icons.Filled.Lock,
                             tint = Mint400,
                             title = "Privasi penuh",
-                            body = "Berkas, teks, penanda buku, dan riwayat bacaan tetap di perangkat. " +
-                                "Tidak ada akun, tidak ada unggahan, tidak ada pelacakan."
+                            body = "Berkas, penanda, coretan, dan riwayat tetap di perangkat. Teks atau gambar " +
+                                "halaman hanya dikirim saat Anda memakai Asisten AI, Suara AI, atau OCR."
                         )
                     }
                     item {
@@ -159,8 +159,8 @@ fun AboutScreen(onBack: () -> Unit) {
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Lumina PDF tidak mengubah, menggabungkan, atau menandatangani berkas PDF. " +
-                                "Dokumen hasil pindai tanpa lapisan teks belum bisa dibacakan.",
+                            "Berkas PDF asli tidak pernah diubah: Alat PDF selalu menyimpan hasil sebagai berkas baru. " +
+                                "Dokumen hasil pindai perlu OCR sebelum bisa dibacakan.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center

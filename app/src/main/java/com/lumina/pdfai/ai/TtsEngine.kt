@@ -22,11 +22,14 @@ data class VoiceOption(
     val latency: Int,
     val needsNetwork: Boolean,
     val installed: Boolean,
-    val score: Int
+    val score: Int,
+    /** True when the engine's voice id is a known male voice. */
+    val male: Boolean = false
 ) {
     val displayName: String
         get() = buildString {
             append(name.ifBlank { locale.displayName })
+            if (male) append(" · pria")
             if (needsNetwork) append(" · online")
             if (!installed) append(" · belum diunduh")
         }
@@ -53,7 +56,14 @@ class TtsEngine(private val context: Context) {
 
     private var tts: TextToSpeech? = null
     private var ready = false
-    private var pendingLanguage: String? = null
+    private val waiting = mutableListOf<(Boolean) -> Unit>()
+    private var activeLanguage: String? = null
+
+    var preferMale: Boolean = true
+    /** Returns the user's chosen voice id for a language, or "" for automatic. */
+    var preferredVoice: (String) -> String = { "" }
+    /** Extra pitch drop applied when no real male voice exists for the language. */
+    private var pitchShift = 1f
     private var callback: Callback? = null
     var currentVoice: Voice? = null
         private set
@@ -65,16 +75,24 @@ class TtsEngine(private val context: Context) {
     }
 
     fun init(onReady: (Boolean) -> Unit) {
-        if (tts != null) {
-            onReady(ready)
+        if (ready) {
+            onReady(true)
             return
         }
+        // Still starting up: remember the caller instead of reporting failure.
+        if (tts != null) {
+            waiting += onReady
+            return
+        }
+        waiting += onReady
         tts = TextToSpeech(context.applicationContext) { status ->
             ready = status == TextToSpeech.SUCCESS
             if (!ready) {
                 Log.w(TAG, "TTS init failed with status $status")
                 callback?.onReady(false, "Mesin suara tidak tersedia di perangkat ini")
-                onReady(false)
+                runCatching { tts?.shutdown() }
+                tts = null
+                deliver(false)
                 return@TextToSpeech
             }
             val engine = tts ?: return@TextToSpeech
@@ -110,27 +128,31 @@ class TtsEngine(private val context: Context) {
                         .build()
                 )
             }
-            pendingLanguage?.let { selectVoiceFor(it, preferOnline = true) }
             callback?.onReady(true, null)
-            onReady(true)
+            deliver(true)
         }
+    }
+
+    private fun deliver(ok: Boolean) {
+        val callers = waiting.toList()
+        waiting.clear()
+        callers.forEach { it(ok) }
     }
 
     /** Chooses the most natural sounding voice for [language]. */
     fun selectVoiceFor(language: String, preferOnline: Boolean = true, preferredId: String? = null): Voice? {
-        val engine = tts ?: run { pendingLanguage = language; return null }
+        val engine = tts?.takeIf { ready } ?: return null
         val locale = localeFor(language)
+        activeLanguage = language
+        pitchShift = 1f
 
         val voices = runCatching { engine.voices?.toList().orEmpty() }
             .onFailure { Log.w(TAG, "voices unavailable", it) }
             .getOrDefault(emptyList())
 
         if (voices.isEmpty()) {
-            runCatching {
-                engine.language = locale
-                engine.setSpeechRate(0.98f)
-                engine.setPitch(1f)
-            }
+            runCatching { engine.language = locale }
+            if (preferMale) pitchShift = DEEPEN
             return null
         }
 
@@ -140,8 +162,12 @@ class TtsEngine(private val context: Context) {
             .filter { it.second > Int.MIN_VALUE / 2 }
             .sortedByDescending { it.second }
 
-        val chosen = preferredId?.let { id -> voices.firstOrNull { it.name == id } }
-            ?: ranked.firstOrNull()?.first
+        val wanted = preferredId ?: preferredVoice(language).ifBlank { null }
+        val chosen = wanted?.let { id ->
+            voices.firstOrNull { it.name == id && it.locale.language == locale.language }
+        } ?: ranked.firstOrNull()?.first
+        // Without a confirmed male voice, lower the pitch so it still sounds deep.
+        if (preferMale && wanted == null && (chosen == null || !isMale(chosen.name))) pitchShift = DEEPEN
 
         if (chosen != null) {
             appliers(engine, chosen, locale)
@@ -178,6 +204,10 @@ class TtsEngine(private val context: Context) {
         if (needsNetwork && !online && !preferOnline) return Int.MIN_VALUE
 
         var score = 0
+        if (preferMale) {
+            if (isMale(voice.name)) score += 120
+            if (voice.name.contains("female", ignoreCase = true)) score -= 60
+        }
         if (voice.locale.country.equals(locale.country, ignoreCase = true) && locale.country.isNotEmpty()) score += 45
         if (voice.locale.variant.equals(locale.variant, ignoreCase = true) && locale.variant.isNotEmpty()) score += 10
 
@@ -196,6 +226,7 @@ class TtsEngine(private val context: Context) {
             else -> 0
         }
         // Network voices from Google are the natural, neural ones.
+        if (needsNetwork && !online) return Int.MIN_VALUE
         if (needsNetwork) score += if (preferOnline) 26 else -30
         if (!needsNetwork) score += if (preferOnline) 6 else 22
         if (needsNetwork && !online) score -= 60
@@ -208,6 +239,30 @@ class TtsEngine(private val context: Context) {
             name.contains("wavenet") || name.contains("neural") -> score += 18
         }
         return score
+    }
+
+    /** False when the engine has no voice data at all for [language]. */
+    fun supports(language: String): Boolean {
+        val engine = tts?.takeIf { ready } ?: return true
+        return runCatching {
+            engine.isLanguageAvailable(localeFor(language)) >= TextToSpeech.LANG_AVAILABLE
+        }.getOrDefault(true)
+    }
+
+    /** Forget the cached voice so a new preference takes effect. */
+    fun resetVoice() {
+        activeLanguage = null
+    }
+
+    /**
+     * Android does not expose a voice's gender, so this relies on the names the
+     * common engines use. Users can always pick any voice by ear.
+     */
+    private fun isMale(name: String): Boolean {
+        val id = name.lowercase(Locale.ROOT)
+        if (id.contains("female")) return false
+        if (id.contains("male")) return true
+        return MALE_VOICE_IDS.any { id.contains(it) }
     }
 
     fun availableVoices(language: String): List<VoiceOption> {
@@ -227,7 +282,8 @@ class TtsEngine(private val context: Context) {
                         latency = voice.latency,
                         needsNetwork = features.any { it.contains("network", true) },
                         installed = !features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED),
-                        score = scoreVoice(voice, locale, preferOnline = true, online = online)
+                        score = scoreVoice(voice, locale, preferOnline = true, online = online),
+                        male = isMale(voice.name)
                     )
                 }
                 .sortedByDescending { it.score }
@@ -239,12 +295,14 @@ class TtsEngine(private val context: Context) {
         text: String,
         rate: Float = 0.98f,
         pitch: Float = 1f,
-        flush: Boolean = true
+        flush: Boolean = true,
+        language: String? = null
     ): Boolean {
         val engine = tts ?: return false
         if (!ready) return false
+        if (language != null && language != activeLanguage) selectVoiceFor(language)
         engine.setSpeechRate(rate.coerceIn(0.4f, 2.2f))
-        engine.setPitch(pitch.coerceIn(0.4f, 1.8f))
+        engine.setPitch((pitch * pitchShift).coerceIn(0.4f, 1.8f))
         val params = Bundle().apply {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f)
         }
@@ -258,6 +316,8 @@ class TtsEngine(private val context: Context) {
 
     fun shutdown() {
         ready = false
+        waiting.clear()
+        activeLanguage = null
         runCatching { tts?.stop() }
         runCatching { tts?.shutdown() }
         tts = null
@@ -303,6 +363,12 @@ class TtsEngine(private val context: Context) {
     }
 
     companion object {
+        private const val DEEPEN = 0.82f
+        private val MALE_VOICE_IDS = listOf(
+            "ar-xa-x-ard", "ar-xa-x-are", "id-id-x-idd", "id-id-x-ide",
+            "en-us-x-iom", "en-us-x-iol", "en-us-x-tpd", "en-gb-x-gbd", "en-gb-x-rjs",
+            "ms-my-x-msd", "ms-my-x-mse"
+        )
         private const val TAG = "TtsEngine"
     }
 }

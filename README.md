@@ -12,6 +12,23 @@ atau didistribusikan ulang.
 
 ---
 
+## Yang baru di versi 2.0
+
+| Fitur | Cara pakai |
+| --- | --- |
+| Asisten AI DeepSeek (tanya isi PDF, ringkas, terjemah, kuis, kartu hafalan, lihat gambar halaman) | Tombol **Tanya AI**; isi API key di Pengaturan → Asisten AI (OpenRouter / DeepInfra / lainnya) |
+| Suara AI online pria atau wanita, Arab + Indonesia (OpenRouter, Gemini TTS) | Pengaturan → Mesin suara → **Suara AI (online)** |
+| Suara HP: mengutamakan pria, berganti suara otomatis untuk teks Arab | Perlu paket suara Arab di mesin TTS ponsel |
+| OCR AI untuk PDF hasil scan | Layar Dengarkan pada PDF scan |
+| Stabilo & pena (disimpan terpisah, PDF asli tidak diubah) | Tombol **Coret** |
+| Galeri halaman, lompat halaman, gulir otomatis, zoom ketuk dua kali, bagikan halaman | Layar baca |
+| Alat PDF: gabung, ambil halaman, putar, gambar ke PDF, PDF ke gambar, ekspor teks | Tab **Alat** |
+
+> Versi 1.x tidak memerlukan internet selain OCR. Di versi 2.0, Asisten AI dan Suara AI
+> mengirim teks/gambar halaman ke penyedia yang Anda pilih, dan memakai saldo API Anda.
+
+---
+
 ## Daftar isi
 
 1. [Fitur](#fitur)

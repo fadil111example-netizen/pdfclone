@@ -87,7 +87,7 @@ object TextNormalizer {
 
         // A soft hyphen is an invisible break hint: keep it only where the line
         // actually broke, and drop it when the word continues inline.
-        var out = text
+        var out = ScriptSplitter.normalizeArabic(text)
             .replace("\r\n", "\n")
             .replace('\r', '\n')
             .replace(Regex("\u00AD[ \\t]*\\n"), "-\n")
@@ -128,7 +128,7 @@ object TextNormalizer {
         // A hard line break inside a paragraph is a space, not a stop. A newline
         // that follows another newline is a paragraph break and must survive,
         // otherwise the narration loses every pause between paragraphs.
-        out = Regex("(?<![.!?:;\\n])\\n(?=[\\p{Ll}\\p{Lu}\\d\"'(])").replace(out, " ")
+        out = Regex("(?<![.!?:;؟۔\\n])\\n(?=[\\p{Ll}\\p{Lu}\\p{Lo}\\d\"'(])").replace(out, " ")
 
         out = multiSpace.replace(out, " ")
         out = out.lines().joinToString("\n") { it.trim() }

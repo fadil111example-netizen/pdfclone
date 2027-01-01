@@ -92,7 +92,7 @@ fun SettingsScreen(
     val engineName = remember { runCatching { tts.engineLabel() }.getOrNull() }
 
     AuroraBackground(dark = MaterialTheme.colorScheme.background.isDark()) {
-        Scaffold(containerColor = Color.Transparent) { insets ->
+        Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) { insets ->
             Column(
                 Modifier
                     .fillMaxSize()
@@ -183,6 +183,12 @@ fun SettingsScreen(
                                 }
                             )
                         }
+                    }
+
+                    item {
+                        Spacer(Modifier.height(20.dp))
+                        GroupTitle("Asisten AI & suara")
+                        AiSettingsCard()
                     }
 
                     item {
@@ -334,7 +340,7 @@ fun SettingsScreen(
                     item {
                         Spacer(Modifier.height(24.dp))
                         Text(
-                            "Pembacaan PDF dan suara AI terjadi di perangkat. Hanya saat Anda menjalankan OCR untuk PDF hasil pindai, gambar halamannya dikirim ke OCR.space.",
+                            "Membaca PDF dan suara HP berjalan di perangkat. Teks atau gambar halaman dikirim ke internet hanya saat Anda memakai Asisten AI, Suara AI, atau OCR.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

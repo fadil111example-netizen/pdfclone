@@ -13,8 +13,8 @@ android {
         applicationId = "com.lumina.pdfai"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
 
         vectorDrawables { useSupportLibrary = true }
     }
@@ -110,5 +110,7 @@ dependencies {
 
     // Text extraction, outline (TOC) and metadata for PDF documents.
     implementation(libs.pdfbox.android)
+
+    testImplementation("junit:junit:4.13.2")
 
 }

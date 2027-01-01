@@ -3,6 +3,8 @@ package com.lumina.pdfai.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** Paper tone used by the PDF page renderer and the AI reader. */
 enum class PaperTone {
@@ -49,11 +51,22 @@ class SettingsRepository(context: Context) {
 
     var themeMode: Int
         get() = prefs.getInt(KEY_THEME, THEME_SYSTEM)
-        set(value) = prefs.edit { putInt(KEY_THEME, value) }
+        set(value) {
+            prefs.edit { putInt(KEY_THEME, value) }
+            appearanceState.value = appearanceState.value.copy(first = value)
+        }
 
     var dynamicColor: Boolean
         get() = prefs.getBoolean(KEY_DYNAMIC, false)
-        set(value) = prefs.edit { putBoolean(KEY_DYNAMIC, value) }
+        set(value) {
+            prefs.edit { putBoolean(KEY_DYNAMIC, value) }
+            appearanceState.value = appearanceState.value.copy(second = value)
+        }
+
+    private val appearanceState by lazy { MutableStateFlow(themeMode to dynamicColor) }
+
+    /** Theme mode and dynamic colour, observed by the activity. */
+    val appearance: StateFlow<Pair<Int, Boolean>> get() = appearanceState
 
     var keepScreenOn: Boolean
         get() = prefs.getBoolean(KEY_KEEP_SCREEN, true)
@@ -142,6 +155,41 @@ class SettingsRepository(context: Context) {
         get() = prefs.getInt(KEY_SLEEP, 0)
         set(value) = prefs.edit { putInt(KEY_SLEEP, value) }
 
+    // ---- AI cloud (DeepSeek and friends) ------------------------------------
+
+    /** Provider preset id, see [com.lumina.pdfai.ai.cloud.AiProvider]. */
+    var aiProvider: String
+        get() = prefs.getString("ai_provider", "openrouter") ?: "openrouter"
+        set(value) = prefs.edit { putString("ai_provider", value) }
+
+    /** Kept in the secret file, which is excluded from backups. */
+    var aiApiKey: String
+        get() = secretPrefs.getString("ai_api_key", "") ?: ""
+        set(value) = secretPrefs.edit { putString("ai_api_key", value.trim()) }
+
+    /** Reads a per-provider override; blank means "use the preset default". */
+    fun aiOverride(field: String): String =
+        prefs.getString("ai_${aiProvider}_$field", "") ?: ""
+
+    fun setAiOverride(field: String, value: String) =
+        prefs.edit { putString("ai_${aiProvider}_$field", value.trim()) }
+
+    var voiceEngine: Int
+        get() = prefs.getInt("voice_engine", VOICE_DEVICE)
+        set(value) = prefs.edit { putInt("voice_engine", value) }
+
+    var preferMaleVoice: Boolean
+        get() = prefs.getBoolean("prefer_male", true)
+        set(value) = prefs.edit { putBoolean("prefer_male", value) }
+
+    fun voiceFor(language: String): String = prefs.getString("voice_$language", "") ?: ""
+
+    fun setVoiceFor(language: String, id: String) = prefs.edit { putString("voice_$language", id) }
+
+    var gridLibrary: Boolean
+        get() = prefs.getBoolean("grid_library", true)
+        set(value) = prefs.edit { putBoolean("grid_library", value) }
+
     fun markTtsReady() = prefs.edit { putBoolean(KEY_TTS_INTRO, true) }
 
     val hasSeenTtsIntro: Boolean get() = prefs.getBoolean(KEY_TTS_INTRO, false)
@@ -150,6 +198,9 @@ class SettingsRepository(context: Context) {
         const val THEME_SYSTEM = 0
         const val THEME_LIGHT = 1
         const val THEME_DARK = 2
+
+        const val VOICE_DEVICE = 0
+        const val VOICE_CLOUD = 1
 
         private const val KEY_THEME = "theme_mode"
         private const val KEY_DYNAMIC = "dynamic_color"

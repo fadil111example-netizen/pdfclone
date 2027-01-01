@@ -72,6 +72,11 @@ object LanguageDetector {
         val sample = text.take(12_000).lowercase(Locale.ROOT)
         if (sample.isBlank()) return Guess("id", 0f, label("id"))
 
+        // Script beats word statistics: vocalised Arabic never matches the
+        // bare function words, and was being guessed as Indonesian.
+        val ratio = ScriptSplitter.arabicRatio(sample)
+        if (ratio > 0.5f) return Guess("ar", ratio, label("ar"))
+
         val words = Regex("[\\p{L}']+").findAll(sample).map { it.value }.toList()
         if (words.isEmpty()) return Guess("id", 0f, label("id"))
 
@@ -79,7 +84,7 @@ object LanguageDetector {
         var best = "id"
         var bestScore = 0.0
 
-        profiles.forEach { (lang, weights) ->
+        profiles.filterKeys { it != "ar" }.forEach { (lang, weights) ->
             var score = 0.0
             words.forEach { word -> score += weights[word] ?: 0.0 }
             val normalized = score / total

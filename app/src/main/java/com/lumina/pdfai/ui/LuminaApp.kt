@@ -15,12 +15,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.lumina.pdfai.ui.home.HomeScreen
+import com.lumina.pdfai.ui.assistant.AssistantScreen
+import com.lumina.pdfai.di.Services
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.lumina.pdfai.ui.reader.AiReaderScreen
 import com.lumina.pdfai.ui.reader.ReaderRoute
 import com.lumina.pdfai.ui.settings.AboutScreen
 import com.lumina.pdfai.ui.settings.SettingsScreen
-import com.lumina.pdfai.ui.viewmodel.LibraryViewModel
 import android.util.Base64
 
 /**
@@ -36,6 +39,9 @@ object Routes {
     const val AI_READER = "ai/{key}"
     const val SETTINGS = "settings"
     const val ABOUT = "about"
+    const val ASSISTANT = "assistant/{key}"
+
+    fun assistant(uri: String): String = "assistant/${encode(uri)}"
 
     fun reader(uri: String): String = "reader/${encode(uri)}"
     fun aiReader(uri: String): String = "ai/${encode(uri)}"
@@ -92,13 +98,18 @@ fun LuminaApp(
         }
     ) {
         composable(Routes.HOME) {
-            val viewModel: LibraryViewModel = viewModel()
-            HomeScreen(
-                viewModel = viewModel,
-                onOpenDocument = { uri -> navController.navigate(Routes.reader(uri)) },
-                onListenDocument = { uri -> navController.navigate(Routes.aiReader(uri)) },
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                onOpenAbout = { navController.navigate(Routes.ABOUT) }
+            MainShell(navController)
+        }
+
+        composable(
+            route = Routes.ASSISTANT,
+            arguments = listOf(navArgument("key") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val key = backStackEntry.arguments?.getString("key").orEmpty()
+            AssistantScreen(
+                documentUri = Routes.decode(key),
+                onBack = { navController.popBackStack() },
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) }
             )
         }
 
@@ -110,7 +121,8 @@ fun LuminaApp(
             ReaderRoute(
                 documentUri = Routes.decode(key),
                 onBack = { navController.popBackStack() },
-                onListen = { target -> navController.navigate(Routes.aiReader(target)) }
+                onListen = { target -> navController.navigate(Routes.aiReader(target)) },
+                onAssistant = { target -> navController.navigate(Routes.assistant(target)) }
             )
         }
 
@@ -123,7 +135,11 @@ fun LuminaApp(
                 documentUri = Routes.decode(key),
                 onBack = { navController.popBackStack() },
                 onOpenPdf = { target, page ->
-                    navController.navigate(Routes.reader(target))
+                    // Open the PDF on the sentence being read.
+                    Services.appScope.launch {
+                        Services.library.update(target) { it.copy(lastPage = page.coerceAtLeast(0)) }
+                        withContext(Dispatchers.Main) { navController.navigate(Routes.reader(target)) }
+                    }
                 }
             )
         }

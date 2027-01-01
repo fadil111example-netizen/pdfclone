@@ -7,7 +7,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.lumina.pdfai.data.SettingsRepository
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import android.view.KeyEvent
@@ -31,7 +34,13 @@ class MainActivity : ComponentActivity() {
         pendingOpenUri = uriFromIntent(intent)
 
         setContent {
-            LuminaTheme {
+            val appearance by Services.settings.appearance.collectAsState()
+            val dark = when (appearance.first) {
+                SettingsRepository.THEME_LIGHT -> false
+                SettingsRepository.THEME_DARK -> true
+                else -> isSystemInDarkTheme()
+            }
+            LuminaTheme(darkTheme = dark, dynamicColor = appearance.second) {
                 LuminaApp(
                     incomingDocument = pendingOpenUri,
                     onIncomingHandled = { pendingOpenUri = null }

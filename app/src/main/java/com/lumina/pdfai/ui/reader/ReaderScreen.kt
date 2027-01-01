@@ -1,6 +1,8 @@
 package com.lumina.pdfai.ui.reader
 
 import android.app.Activity
+import android.net.Uri
+import androidx.activity.compose.BackHandler
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
@@ -29,6 +31,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import com.lumina.pdfai.pdf.PdfPageImages
+import com.lumina.pdfai.util.ShareUtils
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +45,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.lumina.pdfai.data.PageFilter
 import com.lumina.pdfai.data.PaperTone
 import com.lumina.pdfai.data.ReadingLayout
 import com.lumina.pdfai.ui.theme.Ember500
@@ -61,7 +66,8 @@ import com.lumina.pdfai.util.VolumeKeyBus
 fun ReaderRoute(
     documentUri: String,
     onBack: () -> Unit,
-    onListen: (String) -> Unit
+    onListen: (String) -> Unit,
+    onAssistant: (String) -> Unit
 ) {
     val viewModel: ReaderViewModel = viewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -116,7 +122,8 @@ fun ReaderRoute(
         state = state,
         viewModel = viewModel,
         onBack = onBack,
-        onListen = { onListen(documentUri) }
+        onListen = { onListen(documentUri) },
+        onAssistant = { onAssistant(documentUri) }
     )
 }
 
@@ -133,15 +140,39 @@ fun ReaderScreen(
     state: ReaderUiState,
     viewModel: ReaderViewModel,
     onBack: () -> Unit,
-    onListen: () -> Unit
+    onListen: () -> Unit,
+    onAssistant: () -> Unit
 ) {
     var showSearch by remember { mutableStateOf(false) }
     var showOutline by remember { mutableStateOf(false) }
-    var showMenu by remember { mutableStateOf(false) }
-    var showToneMenu by remember { mutableStateOf(false) }
+    var showThumbnails by remember { mutableStateOf(false) }
+    var showGoTo by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val actions = ReaderActions(
+        back = onBack,
+        search = { showSearch = true },
+        outline = { showOutline = true },
+        thumbnails = { showThumbnails = true },
+        goToPage = { showGoTo = true },
+        listen = onListen,
+        assistant = onAssistant,
+        sharePage = {
+            scope.launch {
+                val page = state.currentPage
+                val image = PdfPageImages.render(context, Uri.parse(state.uri), page, 1600)
+                if (image != null) ShareUtils.shareImage(context, "halaman-${page + 1}.png", image)
+            }
+        }
+    )
 
     val paper = toneColor(state.settings.tone)
-    val chromeVisible = state.showChrome && !state.loading && state.error == null
+    val ready = !state.loading && state.error == null
+    val chromeVisible = state.showChrome && ready
+
+    // Leaving drawing mode is what "back" should do first.
+    BackHandler(enabled = state.drawMode) { viewModel.setDrawMode(false) }
 
     Box(
         Modifier
@@ -161,37 +192,7 @@ fun ReaderScreen(
             exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            ReaderTopBar(
-                state = state,
-                onBack = onBack,
-                onSearch = { showSearch = true },
-                onOutline = { showOutline = true },
-                onListen = onListen,
-                onMenu = { showMenu = true },
-                menuOpen = showMenu,
-                onMenuDismiss = { showMenu = false },
-                onToggleBookmark = {
-                    if (state.bookmarks.any { it.page == state.currentPage }) {
-                        viewModel.removeBookmark(state.currentPage)
-                    } else {
-                        viewModel.addBookmark("Halaman ${state.currentPage + 1}")
-                    }
-                },
-                onPickTone = { showToneMenu = true },
-                toneMenuOpen = showToneMenu,
-                onToneDismiss = { showToneMenu = false },
-                onTone = viewModel::setTone,
-                onCycleFilter = {
-                    viewModel.setFilter(
-                        when (state.settings.filter) {
-                            PageFilter.NONE -> PageFilter.INVERT
-                            PageFilter.INVERT -> PageFilter.GRAYSCALE
-                            PageFilter.GRAYSCALE -> PageFilter.HIGH_CONTRAST
-                            PageFilter.HIGH_CONTRAST -> PageFilter.NONE
-                        }
-                    )
-                }
-            )
+            ReaderTopBar(state, viewModel, actions)
         }
 
         AnimatedVisibility(
@@ -200,12 +201,32 @@ fun ReaderScreen(
             exit = fadeOut() + slideOutVertically { it },
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            ReaderBottomBar(
-                state = state,
-                viewModel = viewModel,
-                onListen = onListen
-            )
+            ReaderBottomBar(state, viewModel, actions)
         }
+    }
+
+    if (showThumbnails) {
+        ThumbnailSheet(
+            uri = state.uri,
+            pageCount = state.pageCount,
+            current = state.currentPage,
+            onSelect = {
+                viewModel.onPageChanged(it)
+                showThumbnails = false
+            },
+            onDismiss = { showThumbnails = false }
+        )
+    }
+
+    if (showGoTo) {
+        GoToPageDialog(
+            pageCount = state.pageCount,
+            onGo = {
+                viewModel.onPageChanged(it)
+                showGoTo = false
+            },
+            onDismiss = { showGoTo = false }
+        )
     }
 
     if (showSearch) {

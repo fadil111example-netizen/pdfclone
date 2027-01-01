@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.lumina.pdfai.ai.LanguageDetector
 import com.lumina.pdfai.pdf.OcrPipeline
 import com.lumina.pdfai.ui.components.ThinkingDots
 import com.lumina.pdfai.ui.theme.Ember400
@@ -79,7 +80,7 @@ fun AiReaderScreen(
 
     // Leave the screen and the voice stops: no background zombie narrator.
     DisposableEffect(Unit) {
-        onDispose { viewModel.shutdown() }
+        onDispose { viewModel.onPauseScreen() }
     }
 
     AiReaderContent(
@@ -105,11 +106,13 @@ fun AiReaderScreen(
     )
 
     if (showVoices) {
+        LaunchedEffect(narration.language) { viewModel.refreshVoices() }
         VoiceSheet(
             voices = ui.voices,
-            current = ui.voiceLabel,
-            languageLabel = ui.languageLabel,
+            current = narration.voiceLabel.ifBlank { ui.voiceLabel },
+            languageLabel = LanguageDetector.label(narration.language),
             onSelect = { viewModel.setVoice(it); showVoices = false },
+            onVoiceSettingsChanged = viewModel::onVoiceSettingsChanged,
             onOpenTtsSettings = { viewModel.openTtsSettings(); showVoices = false },
             onDismiss = { showVoices = false }
         )
@@ -405,7 +408,7 @@ private fun OcrPanel(
         } else {
             Text(
                 "PDF ini hanya berisi gambar, jadi teksnya perlu dikenali dulu lewat OCR " +
-                    "sebelum bisa dibacakan. Gambar tiap halaman dikirim ke OCR.space. " +
+                    "sebelum bisa dibacakan. Gambar tiap halaman dikirim ke layanan yang Anda pilih. " +
                     "Hasilnya disimpan di HP, jadi cukup sekali per dokumen.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.72f),
@@ -413,7 +416,7 @@ private fun OcrPanel(
             )
             Spacer(Modifier.height(18.dp))
 
-            OutlinedTextField(
+            if (mode != OcrPipeline.MODE_AI) OutlinedTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it.trim() },
                 label = { Text("API key OCR.space") },
@@ -444,7 +447,14 @@ private fun OcrPanel(
             Spacer(Modifier.height(14.dp))
 
             OcrModeOption(
-                title = "Otomatis (disarankan)",
+                title = "OCR AI (DeepSeek Vision)",
+                subtitle = "Bagus untuk Arab berharakat; memakai API key AI dari Pengaturan",
+                selected = mode == OcrPipeline.MODE_AI,
+                onClick = { mode = OcrPipeline.MODE_AI }
+            )
+            Spacer(Modifier.height(8.dp))
+            OcrModeOption(
+                title = "Otomatis (OCR.space)",
                 subtitle = "Engine 3 yang paling akurat; kalau gagal atau kosong, otomatis dicoba Engine 2",
                 selected = mode == OcrPipeline.MODE_AUTO,
                 onClick = { mode = OcrPipeline.MODE_AUTO }

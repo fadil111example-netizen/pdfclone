@@ -40,6 +40,9 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,13 +101,14 @@ internal fun ReadAlongPanel(
         Column(
             Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.Center
         ) {
             ui.previousChunk?.let { chunk ->
                 Text(
                     chunk.text,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                     color = Color.White.copy(alpha = 0.34f),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
@@ -120,9 +124,12 @@ internal fun ReadAlongPanel(
                 Text(
                     text = current.highlighted(narration.wordRange, highlighted),
                     style = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = 26.sp,
-                        lineHeight = 38.sp
+                        // Arabic needs room for harakat; direction follows the text.
+                        fontSize = if (current.language == "ar") 32.sp else 26.sp,
+                        lineHeight = if (current.language == "ar") 56.sp else 38.sp,
+                        textDirection = TextDirection.Content
                     ),
+                    modifier = Modifier.fillMaxWidth(),
                     fontWeight = FontWeight.Medium,
                     color = Color.White
                 )
@@ -138,7 +145,7 @@ internal fun ReadAlongPanel(
                 Spacer(Modifier.height(18.dp))
                 Text(
                     chunk.text,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                     color = Color.White.copy(alpha = 0.34f),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
@@ -147,6 +154,15 @@ internal fun ReadAlongPanel(
                         .clickable { onSeekChunk(chunk.index) }
                 )
             }
+        }
+
+        narration.error?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelMedium,
+                color = Ember400,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
         }
 
         if (narration.sleepRemainingMs > 0) {

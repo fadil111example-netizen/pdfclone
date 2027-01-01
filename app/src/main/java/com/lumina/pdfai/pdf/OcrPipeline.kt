@@ -1,6 +1,11 @@
 package com.lumina.pdfai.pdf
 
 import android.graphics.Bitmap
+import com.lumina.pdfai.ai.cloud.AiClient
+import com.lumina.pdfai.ai.cloud.AiConfig
+import com.lumina.pdfai.ai.cloud.AiException
+import com.lumina.pdfai.ai.cloud.ChatMessage
+import com.lumina.pdfai.di.Services
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -77,6 +82,7 @@ class OcrPipeline(
     // ---- recognition -------------------------------------------------------
 
     private suspend fun recognize(jpeg: ByteArray, apiKey: String, mode: Int): String {
+        if (mode == MODE_AI) return recognizeWithAi(jpeg)
         val engines = when (mode) {
             MODE_ENGINE3 -> listOf(3)
             MODE_ENGINE2 -> listOf(2)
@@ -97,6 +103,26 @@ class OcrPipeline(
         }
         if (sawBlank) return ""
         throw lastError ?: OcrException("OCR gagal")
+    }
+
+    /** Vision OCR through the configured AI model: strong on Arabic with harakat. */
+    private suspend fun recognizeWithAi(jpeg: ByteArray): String = try {
+        val config = AiConfig.from(Services.settings)
+        val answer = AiClient.chat(
+            config,
+            listOf(
+                ChatMessage(
+                    "user",
+                    "Transcribe all text on this page exactly, in reading order, keeping the " +
+                        "original language and Arabic diacritics. Output only the text. " +
+                        "If there is no text, output the single word EMPTY.",
+                    jpeg
+                )
+            )
+        ).trim()
+        if (answer == "EMPTY") "" else answer
+    } catch (e: AiException) {
+        throw OcrException(e.message ?: "OCR AI gagal")
     }
 
     private suspend fun withRetry(block: () -> String): String {
@@ -183,6 +209,7 @@ class OcrPipeline(
         const val MODE_AUTO = 0
         const val MODE_ENGINE2 = 2
         const val MODE_ENGINE3 = 3
+        const val MODE_AI = 9
 
         private const val TARGET_LONG_SIDE = 2000f
         private const val MAX_BYTES = 950_000

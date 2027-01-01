@@ -4,12 +4,12 @@ import android.content.Context
 import com.lumina.pdfai.LuminaApp
 import com.lumina.pdfai.ai.NarrationEngine
 import com.lumina.pdfai.ai.TtsEngine
+import com.lumina.pdfai.data.AnnotationStore
 import com.lumina.pdfai.data.BookmarkStore
 import com.lumina.pdfai.data.DeviceScanner
 import com.lumina.pdfai.data.DocumentRepository
 import com.lumina.pdfai.data.OcrStore
 import com.lumina.pdfai.pdf.OcrPipeline
-import com.lumina.pdfai.pdf.PdfRenderEngine
 import com.lumina.pdfai.pdf.PdfSourceResolver
 import com.lumina.pdfai.pdf.PdfTextExtractor
 
@@ -43,15 +43,9 @@ object Services {
     val ocr: OcrPipeline by lazy { OcrPipeline(sourceResolver, ocrStore) }
     val documents: DocumentRepository by lazy { DocumentRepository(textExtractor, ocrStore) }
     val bookmarks: BookmarkStore by lazy { BookmarkStore(app) }
+    val annotations: AnnotationStore by lazy { AnnotationStore(app) }
+    val appScope get() = app.appScope
     val scanner: DeviceScanner by lazy { DeviceScanner(app) }
-
-    private var renderEngineRef: PdfRenderEngine? = null
-
-    /** A render engine is expensive (holds an open PdfRenderer), so it is shared. */
-    @Synchronized
-    fun renderEngine(): PdfRenderEngine {
-        return renderEngineRef ?: PdfRenderEngine(app).also { renderEngineRef = it }
-    }
 
     fun newTtsEngine(): TtsEngine = TtsEngine(app)
 

@@ -92,6 +92,9 @@ class OcrSpaceClient {
         }
 
         field("OCREngine", engine.toString())
+        // Engines 2 and 3 can detect the script themselves, which is what makes
+        // Arabic pages work instead of being read as English.
+        field("language", "auto")
         field("isOverlayRequired", "false")
         field("detectOrientation", "true")
         field("scale", "true")

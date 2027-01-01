@@ -9,6 +9,7 @@ import com.lumina.pdfai.ai.SpeechChunk
 import com.lumina.pdfai.ai.SpeechScript
 import com.lumina.pdfai.ai.TtsEngine
 import com.lumina.pdfai.ai.VoiceOption
+import com.lumina.pdfai.data.SettingsRepository
 import com.lumina.pdfai.di.Services
 import com.lumina.pdfai.pdf.OcrPipeline
 import com.lumina.pdfai.util.Format
@@ -103,7 +104,11 @@ class AiReaderViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun open(uri: String) {
-        if (uri == loadedUri && script.chunks.isNotEmpty()) return
+        if (uri == loadedUri && script.chunks.isNotEmpty()) {
+            // Returning to this screen: the voice engine may have new settings.
+            narration.refreshVoice()
+            return
+        }
         loadedUri = uri
         _ui.value = _ui.value.copy(
             uri = uri,
@@ -216,7 +221,7 @@ class AiReaderViewModel(application: Application) : AndroidViewModel(application
         settingsRepo.ocrMode = mode
         _ui.update { it.copy(ocrApiKey = key, ocrMode = mode) }
 
-        if (key.isEmpty()) {
+        if (key.isEmpty() && mode != OcrPipeline.MODE_AI) {
             _ui.update { it.copy(ocrError = "Isi API key OCR.space terlebih dahulu.") }
             return
         }
@@ -252,8 +257,8 @@ class AiReaderViewModel(application: Application) : AndroidViewModel(application
         ocrJob?.cancel()
     }
 
-    private fun refreshVoices() {
-        val language = script.language
+    fun refreshVoices() {
+        val language = narration.state.value.language
         val voices = runCatching { tts.availableVoices(language) }.getOrDefault(emptyList())
         _ui.value = _ui.value.copy(
             voices = voices,
@@ -335,21 +340,16 @@ class AiReaderViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setVoice(voice: VoiceOption) {
-        settingsRepo.voiceKey = voice.id
-        // selectVoiceFor honours a preferred id; call the engine directly so the
-        // choice applies to the very next sentence, not only the next session.
-        runCatching { tts.selectVoiceFor(script.language, preferOnline = true, preferredId = voice.id) }
+        // Remembered per language, so the Arabic and Indonesian picks coexist.
+        settingsRepo.setVoiceFor(voice.locale.language.let { if (it == "in") "id" else it }, voice.id)
+        settingsRepo.voiceEngine = SettingsRepository.VOICE_DEVICE
+        narration.refreshVoice()
         _ui.value = _ui.value.copy(voiceLabel = voice.name, message = "Suara: ${voice.name}")
-        if (narration.state.value.isPlaying) narration.setSpeed(_ui.value.speed)
     }
 
-    fun setLanguage(language: String) {
-        narration.setLanguage(language)
-        _ui.value = _ui.value.copy(languageLabel = LanguageDetector.label(language))
-        viewModelScope.launch {
-            kotlinx.coroutines.delay(150)
-            refreshVoices()
-        }
+    fun onVoiceSettingsChanged() {
+        narration.refreshVoice()
+        _ui.value = _ui.value.copy(voiceLabel = narration.state.value.voiceLabel)
     }
 
     fun startSleepTimer(minutes: Int) {
@@ -388,12 +388,8 @@ class AiReaderViewModel(application: Application) : AndroidViewModel(application
 
     fun onPauseScreen() = narration.pause()
 
-    fun shutdown() {
-        narration.shutdown()
-    }
-
     override fun onCleared() {
         super.onCleared()
-        shutdown()
+        narration.release()
     }
 }

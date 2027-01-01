@@ -31,7 +31,6 @@ import kotlin.math.roundToInt
 class PdfRenderEngine(private val context: Context) {
 
     private val mutex = Mutex()
-    private val master = Mutex()
 
     private var renderer: PdfRenderer? = null
     private var descriptor: ParcelFileDescriptor? = null
@@ -46,7 +45,7 @@ class PdfRenderEngine(private val context: Context) {
      * Opens [uri] for rendering and returns the page count.
      * Re-opening the same document is a cheap no-op.
      */
-    suspend fun open(uri: Uri): Int = master.withLock {
+    suspend fun open(uri: Uri): Int = mutex.withLock {
         val key = uri.toString()
         if (currentKey == key && renderer != null) return renderer!!.pageCount
 
@@ -123,7 +122,7 @@ class PdfRenderEngine(private val context: Context) {
         }
     }
 
-    suspend fun close() = master.withLock { closeLocked() }
+    suspend fun close() = mutex.withLock { closeLocked() }
 
     private fun closeLocked() {
         runCatching { renderer?.close() }
@@ -215,10 +214,16 @@ class PdfSourceResolver(private val context: Context) {
             return@withContext target
         }
 
-        val tmp = File(cacheDir, "doc_$key.part")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            tmp.outputStream().use { output -> input.copyTo(output, DEFAULT_BUFFER_SIZE) }
-        } ?: throw IllegalStateException("Tidak bisa membuka berkas")
+        // Unique per caller: covers, reader and text extraction may copy at once.
+        val tmp = File.createTempFile("doc_$key", ".part", cacheDir)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output, DEFAULT_BUFFER_SIZE) }
+            } ?: throw IllegalStateException("Tidak bisa membuka berkas")
+        } catch (t: Throwable) {
+            tmp.delete()
+            throw t
+        }
 
         if (!tmp.renameTo(target)) {
             tmp.copyTo(target, overwrite = true)

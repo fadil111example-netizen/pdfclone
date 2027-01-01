@@ -18,7 +18,9 @@ data class SpeechChunk(
     /** Silence inserted before speaking, in milliseconds. */
     val leadInMs: Int = 0,
     /** Silence inserted after speaking, in milliseconds. */
-    val tailMs: Int = 220
+    val tailMs: Int = 220,
+    /** Voice language for this chunk; Arabic quotes differ from the document. */
+    val language: String = "id"
 ) {
     val charCount: Int get() = text.length
 }
@@ -139,12 +141,34 @@ class ScriptBuilder {
         }
 
         val language = LanguageDetector.detect(cleanPages.joinToString(" ")).language
+        // Pick voices per chunk. The Latin language is judged on Latin text
+        // only, so an Arabic-heavy book still reads its translation correctly.
+        val latinText = cleanPages.joinToString(" ")
+            .filterNot { ScriptSplitter.isArabicChar(it) }
+        val latin = LanguageDetector.detect(latinText).language.let { if (it == "ar") "id" else it }
+
+        val voiced = mutableListOf<SpeechChunk>()
+        val offsets = mutableMapOf<Int, Int>()
+        chunks.forEach { chunk ->
+            val runs = ScriptSplitter.split(chunk.text)
+            runs.forEachIndexed { i, run ->
+                offsets.getOrPut(chunk.pageIndex) { voiced.size }
+                voiced += chunk.copy(
+                    index = voiced.size,
+                    text = run.text,
+                    language = if (run.arabic) "ar" else latin,
+                    leadInMs = if (i == 0) chunk.leadInMs else 0,
+                    tailMs = if (i == runs.lastIndex) chunk.tailMs else 120
+                )
+            }
+        }
+
         return SpeechScript(
-            chunks = chunks.mapIndexed { i, chunk -> chunk.copy(index = i) },
+            chunks = voiced,
             headings = headings,
-            pageOffsets = pageOffsets,
+            pageOffsets = offsets,
             language = language,
-            totalChars = chunks.sumOf { it.charCount }
+            totalChars = voiced.sumOf { it.charCount }
         )
     }
 
@@ -160,7 +184,7 @@ class ScriptBuilder {
         while (i < compact.length) {
             val c = compact[i]
             current.append(c)
-            val isStop = c == '.' || c == '!' || c == '?' || c == ';' || c == '…'
+            val isStop = c == '.' || c == '!' || c == '?' || c == ';' || c == '…' || c == '؟' || c == '۔'
             if (isStop) {
                 // Absorb closing quotes/brackets that belong to this sentence.
                 var j = i + 1
@@ -174,12 +198,13 @@ class ScriptBuilder {
                 var k = j
                 while (k < compact.length && compact[k].isWhitespace()) k++
                 val nextStartsNewSentence =
-                    k < compact.length && (compact[k].isUpperCase() || compact[k].isDigit())
+                    k < compact.length && (compact[k].isUpperCase() || compact[k].isDigit() ||
+                        ScriptSplitter.isArabicChar(compact[k]))
                 val isDecimal = c == '.' && i > 0 && i + 1 < compact.length &&
                     compact[i - 1].isDigit() && compact[i + 1].isDigit()
                 val isAbbrev = c == '.' && looksAbbreviated(compact.substring(0, i + 1))
 
-                if (hasSpaceAfter && !isDecimal && !isAbbrev && (nextStartsNewSentence || c == '!' || c == '?')) {
+                if (hasSpaceAfter && !isDecimal && !isAbbrev && (nextStartsNewSentence || c == '!' || c == '?' || c == '؟' || c == '۔')) {
                     result += current.toString().trim()
                     current.clear()
                 }
@@ -199,7 +224,8 @@ class ScriptBuilder {
 
     private fun looksAbbreviated(head: String): Boolean {
         val lastWord = head.trimEnd('.', ',', ';', ':').substringAfterLast(' ').lowercase()
-        return abbreviations.contains(lastWord) || lastWord.length == 1
+        // A single letter is an initial ("A. Yani"); a single digit ends a sentence.
+        return abbreviations.contains(lastWord) || (lastWord.length == 1 && lastWord[0].isLetter())
     }
 
     /** Hard split for sentences that exceed the engine's comfortable limit. */
@@ -228,7 +254,7 @@ class ScriptBuilder {
     private fun naturalTail(chunk: String): Int {
         val end = chunk.trimEnd()
         return when {
-            end.endsWith("?") || end.endsWith("!") -> 560
+            end.endsWith("?") || end.endsWith("!") || end.endsWith("؟") -> 560
             end.endsWith(".") -> 620
             end.endsWith(";") || end.endsWith(":") -> 380
             end.endsWith(",") -> 260
@@ -239,7 +265,7 @@ class ScriptBuilder {
 
     private fun String.ensureSentenceEnd(): String {
         val t = trim()
-        return if (t.isEmpty() || t.last() in ".!?:…") t else "$t."
+        return if (t.isEmpty() || t.last() in ".!?:…؟۔") t else "$t."
     }
 
     /**
